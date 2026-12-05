@@ -1,68 +1,52 @@
-# NeRF: Novel View Synthesis
+# NeRF: novel view synthesis
 
-A PyTorch implementation of [Neural Radiance Fields (NeRF)](https://arxiv.org/abs/2003.08934) for Blender-format scenes. Given calibrated RGB images of a scene, it learns a continuous 3D representation and renders RGB and depth from new camera poses.
+A PyTorch implementation of [Neural Radiance Fields](https://arxiv.org/abs/2003.08934) for Blender-format scenes: a
+positional-encoded MLP predicts density and view-dependent color, a coarse model guides importance sampling for a fine
+model, and volume rendering turns both into images and depth maps. Training logs go to TensorBoard; evaluation reports
+PSNR, SSIM and LPIPS; `render_video.py` renders a camera orbit.
 
-- Positional encoding and an eight-layer MLP predict volume density and view-dependent color.
-- Stratified samples feed a coarse model; importance sampling adds points where the coarse model predicts more contribution. The renderer integrates color and density along each camera ray.
-- The training loop tracks coarse and fine losses, validation images, and learning rate in TensorBoard. Evaluation produces held-out renders, depth maps, and image-quality metrics. A separate script renders a camera orbit.
+*Written in 2026 from the paper; the repository records no training run or benchmark numbers.*
 
 ## Quick start
 
-Use Python 3.10+ and install the requirements in a virtual environment.
-
 ```bash
-python -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt
-
-# Generate a small local scene and verify the training/evaluation workflow.
-python scripts/make_toy_scene.py --out data/toy_scene
+pip install -r requirements.txt
+python scripts/make_toy_scene.py --out data/toy_scene           # a small generated scene, no download
 python train.py --config configs/smoke.yaml --device cpu
 python evaluate.py --expdir logs/smoke --lpips none --device cpu
 ```
 
-## Blender Lego
-
-Put the Lego scene under `data/nerf_synthetic/lego`, or use the download helper below. The scene directory must contain `transforms_train.json`, `transforms_val.json`, and `transforms_test.json` along with the image files referenced by those manifests.
+For the Blender Lego scene (`data/nerf_synthetic/lego`, or `bash scripts/download_blender.sh`):
 
 ```bash
-bash scripts/download_blender.sh
 python train.py --config configs/lego_paper.yaml
 python evaluate.py --expdir logs/lego_paper --split test --testskip 1 --lpips vgg
 python render_video.py --expdir logs/lego_paper --frames 120
-tensorboard --logdir logs
 ```
 
-| Config | Resolution | Coarse + additional fine samples | Steps |
+| Config | Resolution | Samples (coarse + fine) | Steps |
 |---|---:|---:|---:|
-| `configs/lego_paper.yaml` | 800 × 800 | 64 + 128 | 500,000 |
-| `configs/lego_quick.yaml` | 400 × 400 | 64 + 64 | 100,000 |
+| `lego_paper.yaml` | 800 × 800 | 64 + 128 | 500,000 |
+| `lego_quick.yaml` | 400 × 400 | 64 + 64 | 100,000 |
 
-The full-resolution config uses 1,024 rays per optimization step, as in the authors’ [released Blender configuration](https://github.com/bmild/nerf/blob/master/paper_configs/blender_config.txt). This implementation also center-crops ray sampling for the first 500 steps, uses PyTorch's default layer initialization, and enables TF32 where supported when `tf32: true`. The quick config is a separate setting, not a substitute for the full-resolution protocol. Ray and MLP point chunk sizes are configurable to bound the working batches; input tensors and accumulated outputs still consume memory.
+Re-running a training command resumes from the latest checkpoint (model, optimizer, step and RNG state); changing the
+recipe needs a new `expname`. `evaluate.py` writes `metrics.json` with per-image and mean scores plus the checkpoint and
+data hashes.
 
-### Checkpointing and evaluation
+## Results
 
-- Re-run the same training command to resume from the latest completed checkpoint. Changing the data, model, or optimization recipe requires a new `expname`. You can increase `n_iters` without changing the learning-rate schedule. Work after the last checkpoint may be lost if you interrupt training.
-- Checkpoints contain model, optimizer, step, and random number generator state. New checkpoints use tensors and primitives so they can be loaded with PyTorch's restricted loader. Prefer checkpoints you produced yourself; never use `--trust-legacy-checkpoint` on files from untrusted sources.
-- `evaluate.py` creates a separate output directory per invocation. Its `metrics.json` contains mean and per-image PSNR, SSIM, and optionally LPIPS, along with resolution, split/stride, effective config, device, checkpoint hash, manifest hash, and LPIPS backbone. Choose `--lpips alex` to use AlexNet or `--lpips none` to skip it. LPIPS may download its backbone weights on first use.
-- For a full Lego test-set evaluation use `--split test --testskip 1`; the official split contains 200 views. The [original NeRF paper, Table 4](https://arxiv.org/pdf/2003.08934), reports 32.54 PSNR, 0.961 SSIM, and 0.050 LPIPS for Lego. Those are the paper authors' reference values, not measurements from this implementation.
+This repository records no Lego training run. The paper reports 32.54 PSNR, 0.961 SSIM and 0.050 LPIPS for Lego
+(Table 4); those are the authors' numbers, not measurements of this code. Run the commands above to produce your own.
+`pytest` runs 21 tests on CPU (13 seconds), including a train, resume, evaluate and render cycle on a generated scene.
 
-## Code map
+## Layout
 
-| Component | Location |
+| Path | Contents |
 |---|---|
-| Blender data and camera rays | [`nerf/data.py`](nerf/data.py) |
-| Positional encoding and radiance-field MLP | [`nerf/encoding.py`](nerf/encoding.py), [`nerf/model.py`](nerf/model.py) |
-| Stratified and hierarchical sampling | [`nerf/sampling.py`](nerf/sampling.py) |
-| Differentiable volume rendering | [`nerf/rendering.py`](nerf/rendering.py) |
-| Training and checkpointing | [`train.py`](train.py), [`nerf/checkpoint.py`](nerf/checkpoint.py) |
-| Held-out image metrics and camera orbit | [`evaluate.py`](evaluate.py), [`render_video.py`](render_video.py) |
+| `nerf/` | Data and rays, encoding, MLP, sampling, rendering, metrics, checkpoints |
+| `train.py`, `evaluate.py`, `render_video.py` | Entry points |
+| `configs/`, `scripts/`, `tests/` | Settings, toy-scene and download helpers, tests |
 
-Run `python -m pytest -q` for checks of ray conventions, sampling, volume rendering, checkpoint resume, and the generated-scene workflow.
-
-## References
-
-- Mildenhall et al., *NeRF: Representing Scenes as Neural Radiance Fields for View Synthesis*, ECCV 2020. [Paper](https://arxiv.org/abs/2003.08934) · [Authors' code](https://github.com/bmild/nerf)
-- [yenchenlin/nerf-pytorch](https://github.com/yenchenlin/nerf-pytorch), a PyTorch reference used to cross-check conventions.
-
-The [earlier implementation and its original instructions](https://github.com/yawen891115/nerf-novel-view-synthesis/tree/25fe4d69078ff7581e478629b3da192b1c854fca) remain available. The root commands above are for the configurable implementation. See [Third-party notices](THIRD_PARTY_NOTICES.md) for upstream attribution.
+Based on [bmild/nerf](https://github.com/bmild/nerf) and [yenchenlin/nerf-pytorch](https://github.com/yenchenlin/nerf-pytorch);
+see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). An earlier implementation is at
+[commit 25fe4d6](https://github.com/yawen891115/nerf-novel-view-synthesis/tree/25fe4d69078ff7581e478629b3da192b1c854fca).
