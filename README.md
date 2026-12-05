@@ -5,6 +5,8 @@ positional-encoded MLP predicts density and view-dependent color, a coarse model
 model, and volume rendering turns both into images and depth maps. Training logs go to TensorBoard; evaluation reports
 PSNR, SSIM and LPIPS; `render_video.py` renders a camera orbit.
 
+*Written in 2026 from the paper; the repository records no training run or benchmark numbers.*
+
 ## Quick start
 
 ```bash
